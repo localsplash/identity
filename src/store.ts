@@ -258,6 +258,11 @@ export async function revokeAllSessions(
     `UPDATE identity_tbl_Session SET dtRevoked = NOW(3) WHERE iUserId = ? AND dtRevoked IS NULL`,
     [iUserId],
   );
+  // Ending all access means the person's API keys too, not just browsers.
+  await pool.query(
+    `UPDATE identity_tbl_ApiKey SET dtRevoked = NOW(3) WHERE iUserId = ? AND dtRevoked IS NULL`,
+    [iUserId],
+  );
   return result.affectedRows;
 }
 
@@ -785,13 +790,14 @@ export async function claimEmail(
 /**
  * mergeUsers inside the caller's transaction. With `combineMemberships`, a
  * tenant both users belong to keeps the stronger role and stays enabled if
- * either was; without it, such a conflict refuses the merge.
+ * either was; without it, such a conflict refuses the merge. `noApiKeys` is
+ * for migration 0007, which runs before the API key table exists.
  */
 export async function foldUser(
   conn: mysql.PoolConnection,
   fromUserId: number,
   toUserId: number,
-  options: { combineMemberships?: boolean } = {},
+  options: { combineMemberships?: boolean; noApiKeys?: boolean } = {},
 ): Promise<MergeResult> {
   if (fromUserId === toUserId)
     throw new Error("Cannot merge a user into itself");
@@ -833,6 +839,12 @@ export async function foldUser(
     `UPDATE identity_tbl_DirectoryKey SET iUserId = ? WHERE iUserId = ?`,
     [toUserId, fromUserId],
   );
+
+  if (!options.noApiKeys)
+    await conn.query(
+      `UPDATE identity_tbl_ApiKey SET iUserId = ? WHERE iUserId = ?`,
+      [toUserId, fromUserId],
+    );
 
   const [moved] = await conn.query<mysql.ResultSetHeader>(
     `UPDATE IGNORE identity_tbl_SignIn SET iUserId = ? WHERE iUserId = ?`,

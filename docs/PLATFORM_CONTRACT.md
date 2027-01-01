@@ -36,6 +36,19 @@ Membership roles are `TENANT_ADMIN` and `USER`, with a non-null tenant and uniqu
 
 Ordinary sessions enumerate only enabled tenant memberships in enabled tenants. Introspection reads current membership on each call, so role changes/disablement take effect without local authorization caches. Selection returns null if access is later removed. Consumers must fail closed on Identity unavailability; session revocation/authorization is online for this POC. Sessions preserve the existing policy of remaining valid until revoked; account/admin revoke-all covers SSO and app sessions together. No tenant/membership event feed is added in this PR because consumers check online.
 
+## Personal API keys
+
+A signed-in person can create API keys inside an application so their own tools can call that application's API. A key belongs to its creator and to the application origin of the session that created it, reaches exactly one phone number, and carries scopes that the application defines (Echo uses `messages:read` and `messages:send`). The plaintext (`ak_` plus 64 hex) is returned once; only its SHA-256 is stored, in `identity_tbl_ApiKey` (migration `0008_api_keys`). A key is not a session: it is not accepted as a bearer token, SSO cookie or directory actor.
+
+| Endpoint | Authorization and shape |
+| --- | --- |
+| `GET /api/keys` | Server admission and actor bearer → `{keys:[{iApiKeyId,name,lastFour,scopes,iTenantId,phoneNumber,dtCreated,dtLastUsed}]}`; own active keys for that application |
+| `POST /api/keys` | Server admission and actor bearer, `{name,iPhoneNumberId,scopes}` → 201, the record plus `key`; 403 for a number the actor cannot use, 409 past 20 active keys |
+| `DELETE /api/keys/:id` | Server admission and actor bearer → `{revoked:true}`; 404 unless it is the actor's own active key |
+| `POST /api/keys/introspect` | Server admission, `{key,appOrigin}` → `{active:false}` or `{active:true,key,user,tenant,phoneNumber}` |
+
+Introspection reads the owner's current membership, tenant and number state on every call, so removing a member, or disabling a membership, tenant or number, stops the key on the next request. Signing out does not affect keys. Revoking all of a user's sessions ("log out everywhere", or by an administrator) also revokes their keys. Merging users moves keys to the surviving user. Creation and revocation are audited.
+
 ## Directory APIs
 
 Every directory read/write requires server admission **and** `Authorization: Bearer <appSession.token>`. A claimed browser role, tenant ID or header is not authority.
