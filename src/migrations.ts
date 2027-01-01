@@ -322,6 +322,7 @@ async function oneUserPerEmail(conn: mysql.PoolConnection): Promise<void> {
     for (const other of users.slice(1))
       await foldUser(conn, Number(other.iUserId), keep, {
         combineMemberships: true,
+        noApiKeys: true,
       });
   }
   const [indexes] = await conn.query<mysql.RowDataPacket[]>(
@@ -338,6 +339,32 @@ async function oneUserPerEmail(conn: mysql.PoolConnection): Promise<void> {
     await conn.query("ALTER TABLE identity_tbl_User DROP INDEX idx_email");
 }
 
+/**
+ * Personal API keys (see apiKeys.ts). Kept apart from identity_tbl_Session so a
+ * key can never be presented where a session is expected. bSuperAdmin mirrors
+ * the creating session's authority, as identity_tbl_Session does.
+ */
+async function apiKeys(conn: mysql.PoolConnection): Promise<void> {
+  await conn.query(`CREATE TABLE IF NOT EXISTS identity_tbl_ApiKey (
+    iApiKeyId BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    sKeyHash CHAR(64) NOT NULL,
+    lastFour CHAR(4) NOT NULL,
+    iUserId BIGINT NOT NULL,
+    bSuperAdmin TINYINT(1) NOT NULL DEFAULT 0,
+    sAppOrigin VARCHAR(255) NOT NULL,
+    iPhoneNumberId BIGINT NOT NULL,
+    name VARCHAR(100) NOT NULL,
+    scopes VARCHAR(255) NOT NULL,
+    dtCreated DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    dtLastUsed DATETIME(3) NULL,
+    dtRevoked DATETIME(3) NULL,
+    UNIQUE KEY uq_api_key_hash (sKeyHash),
+    KEY ix_api_key_user (iUserId),
+    CONSTRAINT fk_api_key_user FOREIGN KEY (iUserId) REFERENCES identity_tbl_User(iUserId) ON DELETE CASCADE,
+    CONSTRAINT fk_api_key_number FOREIGN KEY (iPhoneNumberId) REFERENCES identity_tbl_PhoneNumber(iPhoneNumberId)
+  ) ENGINE=InnoDB`);
+}
+
 /** Ordered, append-only. Never rename or reorder an entry once released. */
 export const MIGRATIONS: Migration[] = [
   { name: "0001_baseline", run: baseline },
@@ -347,6 +374,7 @@ export const MIGRATIONS: Migration[] = [
   { name: "0005_shared_phone_numbers", run: sharedPhoneNumbers },
   { name: "0006_session_parent", run: sessionParent },
   { name: "0007_one_user_per_email", run: oneUserPerEmail },
+  { name: "0008_api_keys", run: apiKeys },
 ];
 
 const MIGRATION_LOCK = "identity_db_migrations";

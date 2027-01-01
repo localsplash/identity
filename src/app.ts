@@ -1691,11 +1691,7 @@ export function buildApp() {
         tenants: session.bSuperAdmin
           ? []
           : (
-              await listTenants(db, {
-                ...session,
-                sAppOrigin: "",
-                iSelectedTenantId: null,
-              })
+              await listTenants(db, session)
             ).map((t) => ({ name: t.name, role: t.role })),
       });
     } catch (err) {
