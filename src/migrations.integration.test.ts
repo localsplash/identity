@@ -135,7 +135,7 @@ suite('id_db migrations (real MySQL)', () => {
     } finally {
       conn.release();
     }
-    expect(await runMigrations(pool)).toEqual(['0007_one_user_per_email']);
+    expect(await runMigrations(pool)).toEqual(['0007_one_user_per_email', '0008_api_keys']);
     const tables = await tableNames();
     expect(tables).toContain('identity_tbl_SignIn');
     expect(tables).not.toContain('identity_tbl_Identity');

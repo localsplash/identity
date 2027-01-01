@@ -1390,6 +1390,154 @@
           }
         }
       }
+    },
+    "/api/keys": {
+      "get": {
+        "summary": "The actor's own API keys for this application",
+        "security": [
+          {
+            "AppSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Missing or revoked actor session"
+          },
+          "403": {
+            "description": "Untrusted server or unauthorized actor"
+          }
+        }
+      },
+      "post": {
+        "summary": "Create a personal API key for one phone number",
+        "security": [
+          {
+            "AppSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiKeyCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Missing or revoked actor session"
+          },
+          "403": {
+            "description": "Untrusted server or unauthorized actor"
+          },
+          "409": {
+            "description": "Too many active keys"
+          }
+        }
+      }
+    },
+    "/api/keys/{iApiKeyId}": {
+      "delete": {
+        "summary": "Revoke one of the actor's own API keys",
+        "security": [
+          {
+            "AppSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "iApiKeyId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Revoked"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Missing or revoked actor session"
+          },
+          "403": {
+            "description": "Untrusted server or unauthorized actor"
+          },
+          "404": {
+            "description": "No such active key"
+          }
+        }
+      }
+    },
+    "/api/keys/introspect": {
+      "post": {
+        "summary": "Read what an API key may do right now (trusted server)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiKeyIntrospectRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyIntrospection"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Missing or revoked actor session"
+          },
+          "403": {
+            "description": "Untrusted server or unauthorized actor"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1997,6 +2145,250 @@
           "bEnabled",
           "accessPolicy",
           "iVersion"
+        ]
+      },
+      "ApiKey": {
+        "type": "object",
+        "required": [
+          "iApiKeyId",
+          "name",
+          "lastFour",
+          "scopes",
+          "iTenantId",
+          "phoneNumber",
+          "dtCreated",
+          "dtLastUsed"
+        ],
+        "properties": {
+          "iApiKeyId": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "name": {
+            "type": "string"
+          },
+          "lastFour": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 5,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z]+:[a-z]+$"
+            }
+          },
+          "iTenantId": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "phoneNumber": {
+            "type": "string"
+          },
+          "dtCreated": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "dtLastUsed": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "ApiKeyList": {
+        "type": "object",
+        "required": [
+          "keys"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApiKey"
+            }
+          }
+        }
+      },
+      "ApiKeyCreateRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "iPhoneNumberId",
+          "scopes"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "iPhoneNumberId": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "scopes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 5,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z]+:[a-z]+$"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "ApiKeyCreated": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ApiKey"
+          },
+          {
+            "type": "object",
+            "required": [
+              "key"
+            ],
+            "properties": {
+              "key": {
+                "type": "string",
+                "pattern": "^ak_[0-9a-f]{64}$",
+                "description": "Plaintext key, returned only once"
+              }
+            }
+          }
+        ]
+      },
+      "ApiKeyIntrospectRequest": {
+        "type": "object",
+        "required": [
+          "key",
+          "appOrigin"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^ak_[0-9a-f]{64}$"
+          },
+          "appOrigin": {
+            "type": "string",
+            "description": "Origin of the calling application; a key works only in the application that created it"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ApiKeyIntrospection": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "active"
+            ],
+            "properties": {
+              "active": {
+                "const": false
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "active",
+              "key",
+              "user",
+              "tenant",
+              "phoneNumber"
+            ],
+            "properties": {
+              "active": {
+                "const": true
+              },
+              "key": {
+                "type": "object",
+                "required": [
+                  "iApiKeyId",
+                  "name",
+                  "scopes"
+                ],
+                "properties": {
+                  "iApiKeyId": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "scopes": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 5,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z]+:[a-z]+$"
+                    }
+                  }
+                }
+              },
+              "user": {
+                "type": "object",
+                "required": [
+                  "iUserId",
+                  "email",
+                  "displayName"
+                ],
+                "properties": {
+                  "iUserId": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "email": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "displayName": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              "tenant": {
+                "type": "object",
+                "required": [
+                  "iTenantId",
+                  "name"
+                ],
+                "properties": {
+                  "iTenantId": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              },
+              "phoneNumber": {
+                "type": "string"
+              }
+            }
+          }
         ]
       }
     },

@@ -311,7 +311,11 @@ describe.skipIf(!url)("platform authority (isolated MySQL)", () => {
         bSuperAdmin: false,
         parentSessionId: parent,
       });
-      const consumed = (await store.consumeAuthCode(pool, code, `${origin}/cb`))!;
+      const consumed = (await store.consumeAuthCode(
+        pool,
+        code,
+        `${origin}/cb`,
+      ))!;
       expect(consumed.sParentSessionId).toBe(parent);
       return p.createAppSession(pool, consumed, origin);
     };
@@ -319,8 +323,20 @@ describe.skipIf(!url)("platform authority (isolated MySQL)", () => {
       (await introspect(token)).body.active === true;
 
     // Laptop login with Echo and AidaAdmin; phone login with Echo.
-    const laptop = await store.createSession(pool, userId, false, "google", "carol");
-    const phone = await store.createSession(pool, userId, false, "google", "carol");
+    const laptop = await store.createSession(
+      pool,
+      userId,
+      false,
+      "google",
+      "carol",
+    );
+    const phone = await store.createSession(
+      pool,
+      userId,
+      false,
+      "google",
+      "carol",
+    );
     const echo = await appSession(laptop, "https://echo.x.tld");
     const admin = await appSession(laptop, "https://aida.x.tld");
     const phoneEcho = await appSession(phone, "https://echo.x.tld");
@@ -396,5 +412,128 @@ describe.skipIf(!url)("platform authority (isolated MySQL)", () => {
       (calls[0] as PromiseFulfilledResult<store.DirectoryUser>).value.iUserId,
     ).toBe(ensured.iUserId);
     expect(await store.findUserByEmail(pool, "other@x.tld")).toBeNull();
+  });
+
+  it("issues personal API keys bound to one number, application and live membership", async () => {
+    const actor = (await p.getAppSession(pool, rootToken))!;
+    const number = async (tenantId: number, token: string, phone: string) =>
+      (
+        await request(app)
+          .post(`/api/directory/tenants/${tenantId}/numbers`)
+          .set(auth(token))
+          .send({
+            phoneNumber: phone,
+            label: "",
+            bEnabled: true,
+            accessPolicy: "TENANT_MEMBERS",
+          })
+      ).body;
+    const tenantK = await p.createTenant(pool, actor, "Office K", "office-k");
+    const other = await p.createTenant(pool, actor, "Office L", "office-l");
+    const carolId = await store.createUser(pool, "keyowner@x.tld", "Carol");
+    await p.setMembership(pool, actor, tenantK, carolId, "USER", true);
+    const carol = await p.createAppSession(
+      pool,
+      {
+        iUserId: carolId,
+        bSuperAdmin: false,
+        sProvider: "google",
+        sSubject: "c",
+      },
+      "https://echo.x.tld",
+    );
+    const mine = await number(tenantK, rootToken, "+17145550177");
+    const theirs = await number(other, rootToken, "+17145550178");
+    const create = (token: string, body: object) =>
+      request(app).post("/api/keys").set(auth(token)).send(body);
+    const check = async (key: string, appOrigin = "https://echo.x.tld") =>
+      (
+        await request(app)
+          .post("/api/keys/introspect")
+          .set("X-Test-Server", "trusted")
+          .send({ key, appOrigin })
+      ).body;
+    const input = {
+      name: "Clawdy",
+      iPhoneNumberId: mine.iPhoneNumberId,
+      scopes: ["messages:read", "messages:send"],
+    };
+    expect(
+      (await create(carol, { ...input, iPhoneNumberId: theirs.iPhoneNumberId }))
+        .status,
+    ).toBe(403);
+    expect((await create(carol, { ...input, scopes: [] })).status).toBe(400);
+    const created = await create(carol, input);
+    expect(created.status).toBe(201);
+    const { key, iApiKeyId } = created.body;
+    expect(key).toMatch(/^ak_[0-9a-f]{64}$/);
+
+    const [stored] = await pool.query<mysql.RowDataPacket[]>(
+      "SELECT * FROM identity_tbl_ApiKey WHERE iApiKeyId = ?",
+      [iApiKeyId],
+    );
+    expect(JSON.stringify(stored)).not.toContain(key.slice(3));
+    expect(await check(key)).toEqual({
+      active: true,
+      key: { iApiKeyId, name: "Clawdy", scopes: input.scopes },
+      user: { iUserId: carolId, email: "keyowner@x.tld", displayName: "Carol" },
+      tenant: { iTenantId: tenantK, name: "Office K" },
+      phoneNumber: "+17145550177",
+    });
+    // Another application, and every place a session is expected, refuse it.
+    expect(await check(key, "https://aida.x.tld")).toEqual({ active: false });
+    expect((await introspect(key)).status).toBe(400);
+    expect((await introspect(key.slice(3))).body).toEqual({ active: false });
+    expect(
+      (
+        await request(app)
+          .get("/api/keys")
+          .set(auth(key.slice(3)))
+      ).status,
+    ).toBe(401);
+    expect(
+      (await request(app).post("/api/keys/introspect").send({ key })).status,
+    ).toBe(403);
+
+    const list = async (token: string) =>
+      (await request(app).get("/api/keys").set(auth(token))).body.keys;
+    expect(await list(carol)).toMatchObject([
+      { iApiKeyId, lastFour: key.slice(-4), phoneNumber: "+17145550177" },
+    ]);
+    expect(JSON.stringify(await list(carol))).not.toContain(key);
+    expect(await list(rootToken)).toEqual([]);
+
+    // Signing out keeps the key; losing membership stops it, regaining restores it.
+    await p.revokeAppSession(pool, carol);
+    expect((await check(key)).active).toBe(true);
+    await p.setMembership(pool, actor, tenantK, carolId, "USER", false);
+    expect(await check(key)).toEqual({ active: false });
+    await p.setMembership(pool, actor, tenantK, carolId, "USER", true);
+    expect((await check(key)).active).toBe(true);
+
+    const again = await p.createAppSession(
+      pool,
+      {
+        iUserId: carolId,
+        bSuperAdmin: false,
+        sProvider: "google",
+        sSubject: "c",
+      },
+      "https://echo.x.tld",
+    );
+    const remove = (token: string) =>
+      request(app).delete(`/api/keys/${iApiKeyId}`).set(auth(token));
+    expect((await remove(rootToken)).status).toBe(404);
+    expect((await remove(again)).status).toBe(200);
+    expect(await check(key)).toEqual({ active: false });
+    expect((await remove(again)).status).toBe(404);
+
+    // Ending all access ends keys, and a merged user's keys follow the survivor.
+    const second = (await create(again, input)).body;
+    const danId = await store.createUser(pool, "keyheir@x.tld", "Dan");
+    await store.mergeUsers(pool, carolId, danId);
+    expect((await check(second.key)).user.iUserId).toBe(danId);
+    await store.revokeAllSessions(pool, danId);
+    expect(await check(second.key)).toEqual({ active: false });
   });
 });

@@ -9,6 +9,14 @@ import {
   phoneNumberInput,
 } from "./phoneNumbers";
 import { manageMember, removeMember } from "./memberManagement";
+import {
+  API_KEY_PATTERN,
+  apiKeyInput,
+  createApiKey,
+  introspectApiKey,
+  listApiKeys,
+  revokeApiKey,
+} from "./apiKeys";
 import { emitEvent } from "./webhooks";
 
 type Trust = (req: express.Request, res: express.Response) => Promise<unknown>;
@@ -29,7 +37,7 @@ export function installPlatformRoutes(
 ) {
   const router = express.Router();
   router.use(
-    ["/sessions", "/runtime", "/directory"],
+    ["/sessions", "/keys", "/runtime", "/directory"],
     async (req, res, next) => {
       try {
         if (await trust(req, res)) {
@@ -163,6 +171,42 @@ export function installPlatformRoutes(
         [body.iTenantId, session.sSessionId],
       );
       res.json({ selectedTenantId: body.iTenantId });
+    }),
+  );
+  router.post(
+    "/keys/introspect",
+    route(async (req, res) => {
+      const body = z
+        .object({
+          key: z.string().regex(API_KEY_PATTERN),
+          appOrigin: z.string().min(1).max(255),
+        })
+        .strict()
+        .parse(req.body);
+      const access = await introspectApiKey(db, body.key, body.appOrigin);
+      res.json(access ? { active: true, ...access } : { active: false });
+    }),
+  );
+  router.get(
+    "/keys",
+    route(async (req, res) => {
+      res.json({ keys: await listApiKeys(db, await actor(req)) });
+    }),
+  );
+  router.post(
+    "/keys",
+    route(async (req, res) => {
+      const session = await actor(req);
+      res
+        .status(201)
+        .json(await createApiKey(db, session, apiKeyInput.parse(req.body)));
+    }),
+  );
+  router.delete(
+    "/keys/:id",
+    route(async (req, res) => {
+      await revokeApiKey(db, await actor(req), platform.safeId(req.params.id));
+      res.json({ revoked: true });
     }),
   );
   router.get(

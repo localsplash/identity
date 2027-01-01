@@ -112,7 +112,7 @@ export async function revokeAppSession(
 }
 export async function listTenants(
   pool: mysql.Pool,
-  actor: AppSession,
+  actor: Pick<AppSession, "iUserId" | "bSuperAdmin">,
 ): Promise<Tenant[]> {
   const [rows] = await pool.query<mysql.RowDataPacket[]>(
     actor.bSuperAdmin
